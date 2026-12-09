@@ -264,7 +264,7 @@ jobs:
               new Thread(() -> {
                 try {
                   preparar();
-                  YoutubeDL.getInstance().updateYoutubeDL(getApplicationContext(), YoutubeDL.UpdateChannel._STABLE);
+                  YoutubeDL.getInstance().updateYoutubeDL(getApplicationContext(), YoutubeDL.UpdateChannel._NIGHTLY);
                   decir("Motor actualizado");
                 } catch (Exception e) { decir("Error: " + e.getMessage()); }
                 ocupado(false, false);
