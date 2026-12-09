@@ -410,4 +410,139 @@ jobs:
 
             GradientDrawable fondo(String a, String b) {
               GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                  new int[]{Color.parseColor(a), Color.parseColor(b)}
+                  new int[]{Color.parseColor(a), Color.parseColor(b)});
+              g.setCornerRadius(dp(26));
+              return g;
+            }
+
+            void agregar(LinearLayout v, View hijo, int margen) {
+              LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+              p.topMargin = dp(margen);
+              v.addView(hijo, p);
+            }
+
+            TextView texto(LinearLayout v, String t, int tam, String color) {
+              TextView x = new TextView(this);
+              x.setText(t);
+              x.setTextSize(tam);
+              x.setTextColor(Color.parseColor(color));
+              x.setGravity(Gravity.CENTER);
+              agregar(v, x, 6);
+              return x;
+            }
+
+            Button boton(String t) {
+              Button b = new Button(this);
+              b.setText(t);
+              b.setTextSize(17);
+              b.setAllCaps(false);
+              b.setTextColor(Color.WHITE);
+              b.setStateListAnimator(null);
+              b.setPadding(dp(8), dp(14), dp(8), dp(14));
+              return b;
+            }
+
+            void elegirCalidad(int valor) {
+              calidad = valor;
+              datos().edit().putInt("calidad", valor).apply();
+              for (int i = 0; i < 3; i++) {
+                String color = valores[i] == valor ? "#8B5CF6" : "#22FFFFFF";
+                calidades[i].setBackground(fondo(color, color));
+              }
+            }
+
+            void mostrarCarpeta() {
+              String c = datos().getString("carpeta", null);
+              carpeta.setText(c == null ? "Elegir carpeta ›" : "Guardar en " + Uri.parse(c).getLastPathSegment().replace("primary:", "") + " ›");
+            }
+
+            @Override protected void onActivityResult(int pedido, int res, Intent d) {
+              if (pedido != 1 || res != RESULT_OK || d == null) return;
+              getContentResolver().takePersistableUriPermission(d.getData(),
+                  Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+              datos().edit().putString("carpeta", d.getData().toString()).apply();
+              mostrarCarpeta();
+            }
+
+            void bajar(boolean soloAudio) {
+              Matcher m = Pattern.compile("https?://\\S+").matcher(link.getText().toString());
+              String c = datos().getString("carpeta", null);
+              if (!m.find()) { Descarga.estado = "Pegá un link primero"; return; }
+              if (c == null) { Descarga.estado = "Primero elegí la carpeta"; return; }
+              Descarga.activa = true;
+              Descarga.cancelada = false;
+              Descarga.avance = 0;
+              Descarga.estado = "Preparando...";
+              Intent i = new Intent(this, Descarga.class);
+              i.putExtra("url", m.group());
+              i.putExtra("carpeta", c);
+              i.putExtra("audio", soloAudio);
+              i.putExtra("lista", lista.isChecked());
+              i.putExtra("calidad", calidad);
+              startForegroundService(i);
+              refrescar();
+            }
+
+            void refrescar() {
+              boolean si = Descarga.activa;
+              estado.setText(Descarga.estado);
+              barra.setProgress(Descarga.avance);
+              barra.setVisibility(si ? View.VISIBLE : View.INVISIBLE);
+              cancelar.setVisibility(si ? View.VISIBLE : View.GONE);
+              for (View b : new View[]{audio, video, carpeta}) {
+                b.setEnabled(!si);
+                b.setAlpha(si ? 0.5f : 1f);
+              }
+              String h = datos().getString("historial", "[]");
+              if (h.equals(visto)) return;
+              visto = h;
+              historial.removeAllViews();
+              try {
+                JSONArray a = new JSONArray(h);
+                for (int i = 0; i < a.length(); i++) fila(a.getJSONObject(i));
+              } catch (JSONException e) { }
+            }
+
+            void fila(JSONObject o) throws JSONException {
+              Uri uri = Uri.parse(o.getString("uri"));
+              String tipo = o.getString("tipo");
+              LinearLayout f = new LinearLayout(this);
+              f.setGravity(Gravity.CENTER_VERTICAL);
+              f.setBackground(fondo("#22FFFFFF", "#22FFFFFF"));
+              f.setPadding(dp(16), dp(12), dp(16), dp(12));
+              TextView nombre = new TextView(this);
+              nombre.setText(o.getString("nombre"));
+              nombre.setTextColor(Color.WHITE);
+              nombre.setSingleLine(true);
+              nombre.setEllipsize(TextUtils.TruncateAt.END);
+              f.addView(nombre, new LinearLayout.LayoutParams(0, -2, 1));
+              TextView compartir = new TextView(this);
+              compartir.setText("Compartir");
+              compartir.setTextColor(Color.parseColor("#67E8F9"));
+              compartir.setPadding(dp(12), 0, 0, 0);
+              f.addView(compartir);
+              nombre.setOnClickListener(x -> lanzar(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, tipo)
+                  .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)));
+              compartir.setOnClickListener(x -> {
+                Intent i = new Intent(Intent.ACTION_SEND).setType(tipo).putExtra(Intent.EXTRA_STREAM, uri);
+                i.setClipData(ClipData.newRawUri("", uri));
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                lanzar(Intent.createChooser(i, "Compartir"));
+              });
+              agregar(historial, f, 8);
+            }
+
+            void lanzar(Intent i) {
+              try { startActivity(i); }
+              catch (Exception e) { Toast.makeText(this, "No se pudo abrir", Toast.LENGTH_SHORT).show(); }
+            }
+          }
+          FIN
+      - name: Compilar
+        run: gradle assembleDebug
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk BajadorArielmoon.apk
+          gh release create "app-${{ github.run_number }}" BajadorArielmoon.apk --repo "$GITHUB_REPOSITORY" --latest --title "Bajador Arielmoon 3" --notes "Version 3"
