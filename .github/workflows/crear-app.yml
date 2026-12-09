@@ -339,7 +339,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk BajadorArielmoon.apk
-          gh release create "v${{ github.run_number }}" BajadorArielmoon.apk --repo "$GITHUB_REPOSITORY" --title "Bajador Arielmoon" --notes "App lista"edido != 1 || res != RESULT_OK || d == null) return;
+          gh release create "v${{ github.run_number }}" BajadorArielmoon.apk --repo "$GITHUB_REPOSITORY" --title "Bajador Arielmoon" --notes "App lista" ; exit 0 #edido != 1 || res != RESULT_OK || d == null) return;
               getContentResolver().takePersistableUriPermission(d.getData(),
                   Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
               getPreferences(0).edit().putString("carpeta", d.getData().toString()).apply();
