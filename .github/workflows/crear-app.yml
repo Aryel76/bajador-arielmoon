@@ -339,4 +339,111 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk BajadorArielmoon.apk
+          gh release create "v${{ github.run_number }}" BajadorArielmoon.apk --repo "$GITHUB_REPOSITORY" --title "Bajador Arielmoon" --notes "App lista"edido != 1 || res != RESULT_OK || d == null) return;
+              getContentResolver().takePersistableUriPermission(d.getData(),
+                  Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+              getPreferences(0).edit().putString("carpeta", d.getData().toString()).apply();
+              mostrarCarpeta();
+            }
+
+            void decir(String t) { runOnUiThread(() -> estado.setText(t)); }
+
+            void ocupado(boolean si, boolean sePuedeCancelar) {
+              runOnUiThread(() -> {
+                for (View b : new View[]{audio, video, carpeta, actualizar}) {
+                  b.setEnabled(!si);
+                  b.setAlpha(si ? 0.4f : 1f);
+                }
+                cancelar.setVisibility(sePuedeCancelar ? View.VISIBLE : View.GONE);
+                if (si) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              });
+            }
+
+            void preparar() throws Exception {
+              YoutubeDL.getInstance().init(getApplicationContext());
+              FFmpeg.getInstance().init(getApplicationContext());
+            }
+
+            void actualizar() {
+              ocupado(true, false);
+              decir("Actualizando...");
+              new Thread(() -> {
+                try {
+                  preparar();
+                  YoutubeDL.getInstance().updateYoutubeDL(getApplicationContext(), YoutubeDL.UpdateChannel._STABLE);
+                  decir("Motor actualizado");
+                } catch (Exception e) { decir("Error: " + e.getMessage()); }
+                ocupado(false, false);
+              }).start();
+            }
+
+            void bajar(boolean soloAudio) {
+              Matcher m = Pattern.compile("https?://\\S+").matcher(link.getText().toString());
+              if (!m.find()) { estado.setText("Pegá un link primero"); return; }
+              if (guardada() == null) { estado.setText("Primero elegí la carpeta"); return; }
+              String url = m.group();
+              cancelado = false;
+              barra.setProgress(0);
+              barra.setVisibility(View.VISIBLE);
+              ocupado(true, true);
+              estado.setText("Preparando...");
+              new Thread(() -> {
+                File temp = new File(getCacheDir(), "bajada" + System.currentTimeMillis());
+                try {
+                  preparar();
+                  temp.mkdirs();
+                  YoutubeDLRequest r = new YoutubeDLRequest(url);
+                  r.addOption("--no-playlist");
+                  r.addOption("--no-mtime");
+                  r.addOption("-o", temp.getAbsolutePath() + "/%(title).80B.%(ext)s");
+                  if (soloAudio) {
+                    r.addOption("-x");
+                    r.addOption("--audio-format", "mp3");
+                    r.addOption("--audio-quality", "0");
+                  } else {
+                    r.addOption("-S", "res:720,vcodec:h264,acodec:m4a");
+                    r.addOption("--merge-output-format", "mp4");
+                  }
+                  if (cancelado) throw new IOException("Cancelado");
+                  YoutubeDL.getInstance().execute(r, "bajada", (p, eta, linea) -> {
+                    if (p >= 0 && !cancelado) {
+                      runOnUiThread(() -> barra.setProgress(Math.round(p)));
+                      decir(Math.round(p) + "%");
+                    }
+                    return null;
+                  });
+                  if (cancelado) throw new IOException("Cancelado");
+                  ocupado(true, false);
+                  decir("Guardando...");
+                  Uri arbol = Uri.parse(guardada());
+                  Uri destino = DocumentsContract.buildDocumentUriUsingTree(arbol, DocumentsContract.getTreeDocumentId(arbol));
+                  File[] archivos = temp.listFiles();
+                  if (archivos == null || archivos.length == 0) throw new IOException("No se bajó nada");
+                  for (File f : archivos) {
+                    String tipo = soloAudio ? "audio/mpeg" : f.getName().endsWith(".mp4") ? "video/mp4" : "application/octet-stream";
+                    Uri nuevo = DocumentsContract.createDocument(getContentResolver(), destino, tipo, f.getName());
+                    try (OutputStream o = getContentResolver().openOutputStream(nuevo)) {
+                      Files.copy(f.toPath(), o);
+                    }
+                  }
+                  decir("Listo ✓");
+                } catch (Exception e) {
+                  decir(cancelado ? "Cancelado" : "Error: " + e.getMessage());
+                }
+                File[] sobras = temp.listFiles();
+                if (sobras != null) for (File f : sobras) f.delete();
+                temp.delete();
+                ocupado(false, false);
+              }).start();
+            }
+          }
+          FIN
+      - name: Compilar
+        run: gradle assembleDebug
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk BajadorArielmoon.apk
           gh release create "v${{ github.run_number }}" BajadorArielmoon.apk --repo "$GITHUB_REPOSITORY" --title "Bajador Arielmoon" --notes "App lista"
