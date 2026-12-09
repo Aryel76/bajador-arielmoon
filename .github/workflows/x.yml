@@ -1,0 +1,69 @@
+name: Crear app X
+on:
+  push:
+    paths: ['.github/workflows/x.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Armar la app
+        run: |
+          cat > /tmp/armar.py <<'FIN'
+          import subprocess, yaml
+          w = yaml.safe_load(open('.github/workflows/crear-app.yml'))
+          pasos = w['jobs']['apk']['steps']
+          base = next(p['run'] for p in pasos if p.get('name') == 'Escribir la app')
+          subprocess.run(['bash', '-e', '-c', base], check=True)
+
+          def cambiar(archivo, buscar, nuevo):
+              t = open(archivo).read()
+              assert buscar in t, buscar
+              open(archivo, 'w').write(t.replace(buscar, nuevo, 1))
+
+          j = 'app/src/main/java/com/arielmoon/bajador/MainActivity.java'
+          cambiar(j, 'int dp(int n)', '''String directo(String url) throws Exception {
+            Matcher m = Pattern.compile("(?:twitter|x)[.]com/[^?# ]*status/([0-9]+)(?:/video/([0-9]+))?").matcher(url);
+            if (!m.find()) return url;
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL("https://api.fxtwitter.com/status/" + m.group(1)).openConnection();
+            c.setRequestProperty("User-Agent", "BajadorArielmoon");
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(15000);
+            if (c.getResponseCode() != 200) throw new IOException("X no entregó ese post (" + c.getResponseCode() + ")");
+            StringBuilder t = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) {
+              String linea;
+              while ((linea = r.readLine()) != null) t.append(linea);
+            }
+            org.json.JSONObject post = new org.json.JSONObject(t.toString()).getJSONObject("tweet");
+            org.json.JSONObject media = post.optJSONObject("media");
+            if ((media == null || media.optJSONArray("videos") == null) && post.optJSONObject("quote") != null)
+              media = post.getJSONObject("quote").optJSONObject("media");
+            org.json.JSONArray videos = media == null ? null : media.optJSONArray("videos");
+            if (videos == null || videos.length() == 0) throw new IOException("Ese post no tiene video");
+            int n = m.group(2) == null ? 0 : Integer.parseInt(m.group(2)) - 1;
+            return videos.getJSONObject(n >= 0 && n < videos.length() ? n : 0).getString("url");
+          }
+
+          int dp(int n)''')
+          cambiar(j, 'new YoutubeDLRequest(url)', 'new YoutubeDLRequest(directo(url))')
+          FIN
+          python3 /tmp/armar.py
+      - name: Compilar
+        run: gradle assembleDebug
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk BajadorX.apk
+          gh release create "x-${{ github.run_number }}" BajadorX.apk --title "Bajador Arielmoon X" --notes "X sin cuenta"
