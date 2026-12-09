@@ -1,0 +1,620 @@
+name: Bajador
+on:
+  push:
+    paths: ['.github/workflows/app.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Escribir la app
+        run: |
+          P=app/src/main/java/com/arielmoon/bajador
+          mkdir -p $P app/src/main/res/drawable
+          cat > settings.gradle <<'FIN'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          FIN
+          cat > build.gradle <<'FIN'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          FIN
+          cat > gradle.properties <<'FIN'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g
+          FIN
+          cat > app/build.gradle <<'FIN'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.arielmoon.bajador'
+            compileSdk 34
+            defaultConfig {
+              applicationId 'com.arielmoon.bajador'
+              minSdk 26
+              targetSdk 34
+              versionCode 4
+              versionName '4.0'
+              ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+            }
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
+            packaging { jniLibs { useLegacyPackaging true } }
+          }
+          dependencies {
+            implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+            implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
+          }
+          FIN
+          cat > app/src/main/res/drawable/icono.xml <<'FIN'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@drawable/fondo"/>
+            <foreground android:drawable="@drawable/luna"/>
+          </adaptive-icon>
+          FIN
+          cat > app/src/main/res/drawable/fondo.xml <<'FIN'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+            <gradient android:startColor="#FF007F" android:endColor="#8B5CF6" android:angle="45"/>
+          </shape>
+          FIN
+          cat > app/src/main/res/drawable/luna.xml <<'FIN'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#FFFFFF" android:pathData="M58,26 A28,28 0 1 0 80,70 A23,23 0 0 1 58,26 Z"/>
+            <path android:fillColor="#FDE047" android:pathData="M63,36 h9 v15 h8 l-12.5,15 l-12.5,-15 h8 z"/>
+          </vector>
+          FIN
+          cat > app/src/main/AndroidManifest.xml <<'FIN'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <uses-permission android:name="android.permission.WAKE_LOCK"/>
+            <application android:label="Bajador Arielmoon" android:icon="@drawable/icono"
+                android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+                  android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+                <intent-filter>
+                  <action android:name="android.intent.action.SEND"/>
+                  <category android:name="android.intent.category.DEFAULT"/>
+                  <data android:mimeType="text/plain"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".Descarga" android:exported="false" android:foregroundServiceType="dataSync"/>
+            </application>
+          </manifest>
+          FIN
+          cat > $P/Descarga.java <<'FIN'
+          package com.arielmoon.bajador;
+
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.ServiceInfo;
+          import android.net.Uri;
+          import android.os.*;
+          import android.provider.DocumentsContract;
+          import com.yausername.ffmpeg.FFmpeg;
+          import com.yausername.youtubedl_android.YoutubeDL;
+          import com.yausername.youtubedl_android.YoutubeDLRequest;
+          import java.io.*;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.nio.file.Files;
+          import java.util.regex.*;
+          import org.json.*;
+
+          public class Descarga extends Service {
+            static volatile boolean activa, cancelada;
+            static volatile int avance;
+            static volatile String estado = "";
+
+            @Override public IBinder onBind(Intent i) { return null; }
+
+            @Override public int onStartCommand(Intent i, int flags, int id) {
+              NotificationManager nm = getSystemService(NotificationManager.class);
+              nm.createNotificationChannel(new NotificationChannel("d", "Descargas", NotificationManager.IMPORTANCE_LOW));
+              Notification n = new Notification.Builder(this, "d")
+                  .setSmallIcon(android.R.drawable.stat_sys_download)
+                  .setContentTitle("Bajador Arielmoon")
+                  .setContentText("Descargando...")
+                  .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                  .build();
+              if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+              else startForeground(1, n);
+              String url = i.getStringExtra("url");
+              String carpeta = i.getStringExtra("carpeta");
+              boolean audio = i.getBooleanExtra("audio", false);
+              boolean lista = i.getBooleanExtra("lista", false);
+              int calidad = i.getIntExtra("calidad", 720);
+              new Thread(() -> trabajar(url, carpeta, audio, lista, calidad)).start();
+              return START_NOT_STICKY;
+            }
+
+            void trabajar(String url, String carpeta, boolean audio, boolean lista, int calidad) {
+              PowerManager.WakeLock luz = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bajador:d");
+              luz.acquire(3 * 60 * 60 * 1000L);
+              File temp = new File(getCacheDir(), "bajada");
+              try {
+                borrar(temp);
+                temp.mkdirs();
+                estado = "Preparando...";
+                YoutubeDL.getInstance().init(getApplicationContext());
+                FFmpeg.getInstance().init(getApplicationContext());
+                actualizar();
+                YoutubeDLRequest r = new YoutubeDLRequest(directo(url));
+                r.addOption("--no-mtime");
+                if (lista) {
+                  r.addOption("--yes-playlist");
+                  r.addOption("--ignore-errors");
+                  r.addOption("-o", temp.getAbsolutePath() + "/%(playlist_title|Lista).60B/%(playlist_index|1)s - %(title).80B.%(ext)s");
+                } else {
+                  r.addOption("--no-playlist");
+                  r.addOption("-o", temp.getAbsolutePath() + "/%(title).80B.%(ext)s");
+                }
+                if (audio) {
+                  r.addOption("-x");
+                  r.addOption("--audio-format", "mp3");
+                  r.addOption("--audio-quality", "0");
+                } else {
+                  r.addOption("-S", "res:" + calidad + ",vcodec:h264,acodec:m4a");
+                  r.addOption("--merge-output-format", "mp4");
+                }
+                if (cancelada) throw new IOException("Cancelado");
+                String falla = null;
+                try {
+                  YoutubeDL.getInstance().execute(r, "bajada", (p, eta, linea) -> {
+                    if (p >= 0 && !cancelada) {
+                      avance = Math.round(p);
+                      estado = "Bajando " + avance + "%";
+                    }
+                    return null;
+                  });
+                } catch (Exception e) {
+                  if (!lista) throw e;
+                  falla = e.getMessage();
+                }
+                if (cancelada) throw new IOException("Cancelado");
+                estado = "Guardando...";
+                Uri arbol = Uri.parse(carpeta);
+                Uri raiz = DocumentsContract.buildDocumentUriUsingTree(arbol, DocumentsContract.getTreeDocumentId(arbol));
+                int total = guardar(temp, raiz, audio);
+                if (total == 0) throw new IOException(falla != null ? falla : "No se bajó nada");
+                estado = falla == null ? "Listo ✓ (" + total + ")" : "Listo, " + total + " bajados. Algunos fallaron.";
+              } catch (Exception e) {
+                estado = cancelada ? "Cancelado" : "Error: " + e.getMessage();
+              }
+              borrar(temp);
+              if (luz.isHeld()) luz.release();
+              activa = false;
+              stopForeground(true);
+              stopSelf();
+            }
+
+            void actualizar() {
+              SharedPreferences s = getSharedPreferences("datos", 0);
+              if (System.currentTimeMillis() - s.getLong("motor", 0) < 86400000L) return;
+              estado = "Actualizando motor...";
+              try {
+                YoutubeDL.getInstance().updateYoutubeDL(getApplicationContext(), YoutubeDL.UpdateChannel._NIGHTLY);
+                s.edit().putLong("motor", System.currentTimeMillis()).apply();
+              } catch (Exception e) { }
+              estado = "Preparando...";
+            }
+
+            String directo(String url) throws Exception {
+              Matcher m = Pattern.compile("(?:twitter|x)[.]com/[^?# ]*status/([0-9]+)(?:/video/([0-9]+))?").matcher(url);
+              if (!m.find()) return url;
+              HttpURLConnection c = (HttpURLConnection) new URL("https://api.fxtwitter.com/status/" + m.group(1)).openConnection();
+              c.setRequestProperty("User-Agent", "BajadorArielmoon");
+              c.setConnectTimeout(15000);
+              c.setReadTimeout(15000);
+              if (c.getResponseCode() != 200) throw new IOException("X no entregó ese post");
+              StringBuilder t = new StringBuilder();
+              try (BufferedReader b = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) {
+                String linea;
+                while ((linea = b.readLine()) != null) t.append(linea);
+              }
+              JSONObject post = new JSONObject(t.toString()).getJSONObject("tweet");
+              JSONObject media = post.optJSONObject("media");
+              if ((media == null || media.optJSONArray("videos") == null) && post.optJSONObject("quote") != null)
+                media = post.getJSONObject("quote").optJSONObject("media");
+              JSONArray videos = media == null ? null : media.optJSONArray("videos");
+              if (videos == null || videos.length() == 0) throw new IOException("Ese post no tiene video");
+              int n = m.group(2) == null ? 0 : Integer.parseInt(m.group(2)) - 1;
+              return videos.getJSONObject(n >= 0 && n < videos.length() ? n : 0).getString("url");
+            }
+
+            int guardar(File origen, Uri destino, boolean audio) throws Exception {
+              File[] hijos = origen.listFiles();
+              if (hijos == null) return 0;
+              int total = 0;
+              for (File f : hijos) {
+                String nombre = f.getName();
+                if (f.isDirectory()) {
+                  Uri sub = DocumentsContract.createDocument(getContentResolver(), destino, DocumentsContract.Document.MIME_TYPE_DIR, nombre);
+                  total += guardar(f, sub, audio);
+                } else if (!nombre.endsWith(".part") && !nombre.endsWith(".ytdl")) {
+                  String tipo = audio ? "audio/mpeg" : nombre.endsWith(".mp4") ? "video/mp4" : "application/octet-stream";
+                  Uri nuevo = DocumentsContract.createDocument(getContentResolver(), destino, tipo, nombre);
+                  try (OutputStream o = getContentResolver().openOutputStream(nuevo)) {
+                    Files.copy(f.toPath(), o);
+                  }
+                  anotar(nombre, nuevo.toString(), tipo);
+                  total++;
+                }
+              }
+              return total;
+            }
+
+            void anotar(String nombre, String uri, String tipo) throws Exception {
+              SharedPreferences s = getSharedPreferences("datos", 0);
+              JSONArray viejo = new JSONArray(s.getString("historial", "[]"));
+              JSONArray nuevo = new JSONArray();
+              nuevo.put(new JSONObject().put("name", nombre).put("uri", uri).put("tipo", tipo));
+              for (int i = 0; i < viejo.length() && i < 19; i++) nuevo.put(viejo.get(i));
+              s.edit().putString("historial", nuevo.toString()).apply();
+            }
+
+            static void borrar(File f) {
+              File[] hijos = f.listFiles();
+              if (hijos != null) for (File h : hijos) borrar(h);
+              f.delete();
+            }
+          }
+          FIN
+          cat > $P/MainActivity.java <<'FIN'
+          package com.arielmoon.bajador;
+
+          import android.app.Activity;
+          import android.content.*;
+          import android.content.res.ColorStateList;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.*;
+          import android.text.TextUtils;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.*;
+          import com.yausername.youtubedl_android.YoutubeDL;
+          import java.util.regex.*;
+          import org.json.*;
+
+          public class MainActivity extends Activity {
+            EditText link;
+            TextView estado, carpeta, cancelar;
+            Button audio, video;
+            Switch lista;
+            ProgressBar barra;
+            LinearLayout historial;
+            Button[] calidades = new Button[3];
+            int[] valores = {480, 720, 1080};
+            int calidad = 720;
+            String visto = "";
+            final Handler reloj = new Handler(Looper.getMainLooper());
+            final Runnable mirar = new Runnable() {
+              public void run() {
+                refrescar();
+                reloj.postDelayed(this, 500);
+              }
+            };
+
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().setStatusBarColor(Color.parseColor("#0F172A"));
+              getWindow().setNavigationBarColor(Color.parseColor("#0F172A"));
+
+              LinearLayout v = new LinearLayout(this);
+              v.setOrientation(LinearLayout.VERTICAL);
+              v.setPadding(dp(20), dp(24), dp(20), dp(24));
+
+              // Header Minimalista & Colorido
+              LinearLayout headerCard = new LinearLayout(this);
+              headerCard.setOrientation(LinearLayout.VERTICAL);
+              headerCard.setBackground(tarjetaGradiente("#FF007F", "#7C3AED", dp(20)));
+              headerCard.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+              TextView titulo = new TextView(this);
+              titulo.setText("bajador");
+              titulo.setTextSize(32);
+              titulo.setTypeface(Typeface.DEFAULT_BOLD);
+              titulo.setTextColor(Color.WHITE);
+              headerCard.addView(titulo);
+
+              TextView subtitulo = new TextView(this);
+              subtitulo.setText("✦ arielmoon studio");
+              subtitulo.setTextSize(13);
+              subtitulo.setTextColor(Color.parseColor("#E0E7FF"));
+              subtitulo.setPadding(0, dp(4), 0, 0);
+              headerCard.addView(subtitulo);
+
+              agregar(v, headerCard, 20);
+
+              // Input de Link Card
+              link = new EditText(this);
+              link.setHint("Pegá tu link aquí (YouTube, X, etc)...");
+              link.setSingleLine(true);
+              link.setTextColor(Color.WHITE);
+              link.setHintTextColor(Color.parseColor("#94A3B8"));
+              link.setBackground(tarjetaSolida("#1E293B", "#334155", dp(16)));
+              link.setPadding(dp(16), dp(16), dp(16), dp(16));
+              agregar(v, link, 16);
+
+              // Calidad Selector
+              LinearLayout fila = new LinearLayout(this);
+              fila.setOrientation(LinearLayout.HORIZONTAL);
+              for (int i = 0; i < 3; i++) {
+                int valor = valores[i];
+                calidades[i] = new Button(this);
+                calidades[i].setText(valor + "p");
+                calidades[i].setTextColor(Color.WHITE);
+                calidades[i].setAllCaps(false);
+                calidades[i].setTypeface(Typeface.DEFAULT_BOLD);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
+                p.setMargins(i == 0 ? 0 : dp(6), 0, i == 2 ? 0 : dp(6), 0);
+                fila.addView(calidades[i], p);
+                calidades[i].setOnClickListener(x -> elegirCalidad(valor));
+              }
+              agregar(v, fila, 14);
+              elegirCalidad(datos().getInt("calidad", 720));
+
+              // Switch Lista
+              lista = new Switch(this);
+              lista.setText(" Descargar lista completa (playlist)");
+              lista.setTextColor(Color.parseColor("#E2E8F0"));
+              lista.setPadding(dp(4), dp(4), dp(4), dp(4));
+              agregar(v, lista, 16);
+
+              // Botones de Acción (Audio / Video)
+              audio = new Button(this);
+              audio.setText("♪  Extraer Audio MP3");
+              audio.setTextColor(Color.WHITE);
+              audio.setTypeface(Typeface.DEFAULT_BOLD);
+              audio.setBackground(tarjetaGradiente("#EC4899", "#F43F5E", dp(16)));
+              audio.setPadding(dp(16), dp(16), dp(16), dp(16));
+              agregar(v, audio, 12);
+
+              video = new Button(this);
+              video.setText("▶  Descargar Video HD");
+              video.setTextColor(Color.WHITE);
+              video.setTypeface(Typeface.DEFAULT_BOLD);
+              video.setBackground(tarjetaGradiente("#06B6D4", "#3B82F6", dp(16)));
+              video.setPadding(dp(16), dp(16), dp(16), dp(16));
+              agregar(v, video, 16);
+
+              // Sección Carpeta y Progreso
+              LinearLayout estadoCard = new LinearLayout(this);
+              estadoCard.setOrientation(LinearLayout.VERTICAL);
+              estadoCard.setBackground(tarjetaSolida("#1E293B", "#1E293B", dp(16)));
+              estadoCard.setPadding(dp(18), dp(18), dp(18), dp(18));
+
+              carpeta = new TextView(this);
+              carpeta.setTextColor(Color.parseColor("#38BDF8"));
+              carpeta.setTextSize(13);
+              estadoCard.addView(carpeta);
+
+              barra = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+              barra.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#34D399")));
+              LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(8));
+              bp.setMargins(0, dp(12), 0, dp(12));
+              estadoCard.addView(barra, bp);
+
+              estado = new TextView(this);
+              estado.setTextColor(Color.WHITE);
+              estado.setTextSize(14);
+              estadoCard.addView(estado);
+
+              cancelar = new TextView(this);
+              cancelar.setText("✕ Cancelar descarga");
+              cancelar.setTextColor(Color.parseColor("#F87171"));
+              cancelar.setTextSize(13);
+              cancelar.setPadding(0, dp(8), 0, 0);
+              estadoCard.addView(cancelar);
+
+              agregar(v, estadoCard, 20);
+
+              // Historial Header
+              TextView lblHistorial = new TextView(this);
+              lblHistorial.setText("Historial reciente");
+              lblHistorial.setTextColor(Color.parseColor("#F472B6"));
+              lblHistorial.setTextSize(16);
+              lblHistorial.setTypeface(Typeface.DEFAULT_BOLD);
+              agregar(v, lblHistorial, 10);
+
+              historial = new LinearLayout(this);
+              historial.setOrientation(LinearLayout.VERTICAL);
+              v.addView(historial);
+
+              ScrollView s = new ScrollView(this);
+              s.setFillViewport(true);
+              s.setBackgroundColor(Color.parseColor("#0F172A"));
+              s.addView(v);
+              setContentView(s);
+              mostrarCarpeta();
+
+              carpeta.setOnClickListener(x -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 1));
+              audio.setOnClickListener(x -> bajar(true));
+              video.setOnClickListener(x -> bajar(false));
+              cancelar.setOnClickListener(x -> {
+                Descarga.cancelada = true;
+                Descarga.estado = "Cancelando...";
+                YoutubeDL.getInstance().destroyProcessById("bajada");
+              });
+              if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
+              recibir(getIntent());
+            }
+
+            @Override protected void onResume() { super.onResume(); visto = ""; reloj.post(mirar); }
+            @Override protected void onPause() { super.onPause(); reloj.removeCallbacks(mirar); }
+            @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); recibir(i); }
+
+            void recibir(Intent i) {
+              String t = i.getStringExtra(Intent.EXTRA_TEXT);
+              if (t != null) link.setText(t);
+            }
+
+            SharedPreferences datos() { return getSharedPreferences("datos", 0); }
+            int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+
+            GradientDrawable tarjetaGradiente(String a, String b, int radio) {
+              GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                  new int[]{Color.parseColor(a), Color.parseColor(b)});
+              g.setCornerRadius(radio);
+              return g;
+            }
+
+            GradientDrawable tarjetaSolida(String color, String borde, int radio) {
+              GradientDrawable g = new GradientDrawable();
+              g.setColor(Color.parseColor(color));
+              g.setCornerRadius(radio);
+              if (borde != null) g.setStroke(dp(1), Color.parseColor(borde));
+              return g;
+            }
+
+            void agregar(LinearLayout padre, View hijo, int abajoDp) {
+              LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+              p.setMargins(0, 0, 0, dp(abajoDp));
+              padre.addView(hijo, p);
+            }
+
+            void elegirCalidad(int c) {
+              calidad = c;
+              datos().edit().putInt("calidad", c).apply();
+              for (int i = 0; i < 3; i++) {
+                if (valores[i] == c) {
+                  calidades[i].setBackground(tarjetaGradiente("#10B981", "#059669", dp(12)));
+                } else {
+                  calidades[i].setBackground(tarjetaSolida("#1E293B", "#334155", dp(12)));
+                }
+              }
+            }
+
+            void mostrarCarpeta() {
+              String uriStr = datos().getString("carpeta", null);
+              if (uriStr != null) {
+                try {
+                  Uri uri = Uri.parse(uriStr);
+                  carpeta.setText("📁 Carpeta destino: " + uri.getLastPathSegment());
+                } catch (Exception e) {
+                  carpeta.setText("📁 Toca aquí para elegir carpeta destino");
+                }
+              } else {
+                carpeta.setText("📁 Toca aquí para elegir carpeta destino");
+              }
+            }
+
+            @Override protected void onActivityResult(int req, int res, Intent data) {
+              if (req == 1 && res == RESULT_OK && data != null) {
+                Uri uri = data.getData();
+                if (uri != null) {
+                  getContentResolver().takePersistableUriPermission(uri,
+                      Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                  datos().edit().putString("carpeta", uri.toString()).apply();
+                  mostrarCarpeta();
+                }
+              }
+            }
+
+            void bajar(boolean audio) {
+              String l = link.getText().toString().trim();
+              if (TextUtils.isEmpty(l)) {
+                Toast.makeText(this, "Ingresá un link válido", Toast.LENGTH_SHORT).show();
+                return;
+              }
+              String carpetaStr = datos().getString("carpeta", null);
+              if (carpetaStr == null) {
+                Toast.makeText(this, "Seleccioná una carpeta destino primero", Toast.LENGTH_SHORT).show();
+                return;
+              }
+              if (Descarga.activa) {
+                Toast.makeText(this, "Ya hay una descarga en curso", Toast.LENGTH_SHORT).show();
+                return;
+              }
+              Descarga.activa = true;
+              Descarga.cancelada = false;
+              Descarga.avance = 0;
+              Descarga.estado = "Iniciando...";
+              Intent intent = new Intent(this, Descarga.class);
+              intent.putExtra("url", l);
+              intent.putExtra("carpeta", carpetaStr);
+              intent.putExtra("audio", audio);
+              intent.putExtra("lista", lista.isChecked());
+              intent.putExtra("calidad", calidad);
+              if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
+              else startService(intent);
+            }
+
+            void refrescar() {
+              if (Descarga.activa) {
+                barra.setProgress(Descarga.avance);
+                barra.setVisibility(View.VISIBLE);
+                estado.setText(Descarga.estado);
+                cancelar.setVisibility(View.VISIBLE);
+              } else {
+                barra.setVisibility(View.GONE);
+                cancelar.setVisibility(View.GONE);
+                if (!TextUtils.isEmpty(Descarga.estado)) {
+                  estado.setText(Descarga.estado);
+                } else {
+                  estado.setText("Listo para descargar ✦");
+                }
+              }
+              try {
+                String hJson = datos().getString("historial", "[]");
+                if (hJson.equals(visto)) return;
+                visto = hJson;
+                historial.removeAllViews();
+                JSONArray arr = new JSONArray(hJson);
+                for (int i = 0; i < arr.length(); i++) {
+                  JSONObject o = arr.getJSONObject(i);
+                  String nombre = o.getString("name");
+                  String uriStr = o.getString("uri");
+                  String tipo = o.getString("tipo");
+
+                  LinearLayout itemCard = new LinearLayout(this);
+                  itemCard.setOrientation(LinearLayout.VERTICAL);
+                  itemCard.setBackground(tarjetaSolida("#1E293B", "#334155", dp(12)));
+                  itemCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+                  TextView txtNombre = new TextView(this);
+                  txtNombre.setText(nombre);
+                  txtNombre.setTextColor(Color.WHITE);
+                  txtNombre.setTextSize(13);
+                  txtNombre.setMaxLines(2);
+                  txtNombre.setEllipsize(TextUtils.TruncateAt.END);
+                  itemCard.addView(txtNombre);
+
+                  itemCard.setOnClickListener(x -> {
+                    try {
+                      Intent abrir = new Intent(Intent.ACTION_VIEW);
+                      abrir.setDataAndType(Uri.parse(uriStr), tipo);
+                      abrir.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      startActivity(abrir);
+                    } catch (Exception e) {
+                      Toast.makeText(this, "No se pudo abrir el archivo", Toast.LENGTH_SHORT).show();
+                    }
+                  });
+
+                  agregar(historial, itemCard, 8);
+                }
+              } catch (Exception e) {}
+            }
+          }
+          FIN
