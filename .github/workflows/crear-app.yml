@@ -17,7 +17,7 @@ jobs:
           gradle-version: '8.7'
       - name: Escribir la app
         run: |
-          mkdir -p app/src/main/java/com/arielmoon/bajador
+          mkdir -p app/src/main/java/com/arielmoon/bajador app/src/main/res/drawable
           cat > settings.gradle <<'FIN'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -37,10 +37,10 @@ jobs:
             compileSdk 34
             defaultConfig {
               applicationId 'com.arielmoon.bajador'
-              minSdk 24
+              minSdk 26
               targetSdk 34
-              versionCode 1
-              versionName '1.0'
+              versionCode 2
+              versionName '2.0'
               ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
             }
             compileOptions {
@@ -54,12 +54,30 @@ jobs:
             implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
           }
           FIN
+          cat > app/src/main/res/drawable/icono.xml <<'FIN'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@drawable/fondo"/>
+            <foreground android:drawable="@drawable/luna"/>
+          </adaptive-icon>
+          FIN
+          cat > app/src/main/res/drawable/fondo.xml <<'FIN'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+            <solid android:color="#000000"/>
+          </shape>
+          FIN
+          cat > app/src/main/res/drawable/luna.xml <<'FIN'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#FFFFFF" android:pathData="M58,26 A28,28 0 1 0 80,70 A23,23 0 0 1 58,26 Z"/>
+            <path android:fillColor="#A78BFA" android:pathData="M63,36 h9 v15 h8 l-12.5,15 l-12.5,-15 h8 z"/>
+          </vector>
+          FIN
           cat > app/src/main/AndroidManifest.xml <<'FIN'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
-            <application android:label="Bajador Arielmoon" android:extractNativeLibs="true"
-                android:icon="@android:drawable/stat_sys_download_done"
-                android:theme="@android:style/Theme.Material.NoActionBar">
+            <application android:label="Bajador Arielmoon" android:icon="@drawable/icono"
+                android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
                   android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
                 <intent-filter>
@@ -80,9 +98,13 @@ jobs:
 
           import android.app.Activity;
           import android.content.Intent;
+          import android.content.res.ColorStateList;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
           import android.net.Uri;
           import android.os.Bundle;
           import android.provider.DocumentsContract;
+          import android.view.Gravity;
           import android.view.View;
           import android.view.WindowManager;
           import android.widget.*;
@@ -95,46 +117,103 @@ jobs:
 
           public class MainActivity extends Activity {
             EditText link;
-            TextView estado, carpeta;
-            Button audio, video, elegir, actualizar;
+            TextView estado, carpeta, actualizar, cancelar;
+            Button audio, video;
+            ProgressBar barra;
+            volatile boolean cancelado;
 
             @Override protected void onCreate(Bundle b) {
               super.onCreate(b);
+              getWindow().setStatusBarColor(Color.BLACK);
+              getWindow().setNavigationBarColor(Color.BLACK);
               LinearLayout v = new LinearLayout(this);
               v.setOrientation(LinearLayout.VERTICAL);
-              v.setPadding(48, 96, 48, 48);
-              TextView titulo = new TextView(this);
-              titulo.setText("Bajador Arielmoon");
-              titulo.setTextSize(28);
-              v.addView(titulo);
+              v.setGravity(Gravity.CENTER_VERTICAL);
+              v.setPadding(dp(28), dp(28), dp(28), dp(28));
+              v.setBackgroundColor(Color.BLACK);
+
+              texto(v, "bajador", 34, "#FFFFFF");
+              texto(v, "arielmoon", 14, "#A78BFA");
+
               link = new EditText(this);
-              link.setHint("Pegá el link acá");
-              v.addView(link);
-              elegir = boton(v, "Elegir carpeta");
-              carpeta = new TextView(this);
-              v.addView(carpeta);
-              audio = boton(v, "Bajar AUDIO");
-              video = boton(v, "Bajar VIDEO");
-              actualizar = boton(v, "Actualizar motor");
-              estado = new TextView(this);
-              estado.setTextSize(18);
-              v.addView(estado);
+              link.setHint("Pegá el link");
+              link.setSingleLine(true);
+              link.setTextColor(Color.WHITE);
+              link.setHintTextColor(Color.parseColor("#6B7280"));
+              link.setBackground(fondo("#141414"));
+              link.setPadding(dp(18), dp(18), dp(18), dp(18));
+              agregar(v, link, 36);
+
+              audio = boton(v, "Audio", "#A78BFA", "#000000");
+              video = boton(v, "Video", "#FFFFFF", "#000000");
+              carpeta = texto(v, "", 14, "#9CA3AF");
+              carpeta.setPadding(0, dp(12), 0, dp(12));
+
+              barra = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+              barra.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#A78BFA")));
+              barra.setVisibility(View.INVISIBLE);
+              agregar(v, barra, 12);
+              estado = texto(v, "", 15, "#FFFFFF");
+              cancelar = texto(v, "Cancelar", 15, "#F87171");
+              cancelar.setPadding(0, dp(12), 0, dp(12));
+              cancelar.setVisibility(View.GONE);
+              actualizar = texto(v, "Actualizar motor", 13, "#6B7280");
+              actualizar.setPadding(0, dp(20), 0, dp(12));
+
               ScrollView s = new ScrollView(this);
+              s.setFillViewport(true);
+              s.setBackgroundColor(Color.BLACK);
               s.addView(v);
               setContentView(s);
               mostrarCarpeta();
-              elegir.setOnClickListener(x -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 1));
+
+              carpeta.setOnClickListener(x -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 1));
               audio.setOnClickListener(x -> bajar(true));
               video.setOnClickListener(x -> bajar(false));
               actualizar.setOnClickListener(x -> actualizar());
+              cancelar.setOnClickListener(x -> {
+                cancelado = true;
+                estado.setText("Cancelando...");
+                YoutubeDL.getInstance().destroyProcessById("bajada");
+              });
               recibir(getIntent());
             }
 
-            Button boton(LinearLayout v, String texto) {
+            int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+
+            GradientDrawable fondo(String color) {
+              GradientDrawable g = new GradientDrawable();
+              g.setColor(Color.parseColor(color));
+              g.setCornerRadius(dp(28));
+              return g;
+            }
+
+            void agregar(LinearLayout v, View hijo, int margen) {
+              LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+              p.topMargin = dp(margen);
+              v.addView(hijo, p);
+            }
+
+            TextView texto(LinearLayout v, String t, int tam, String color) {
+              TextView x = new TextView(this);
+              x.setText(t);
+              x.setTextSize(tam);
+              x.setTextColor(Color.parseColor(color));
+              x.setGravity(Gravity.CENTER);
+              agregar(v, x, 4);
+              return x;
+            }
+
+            Button boton(LinearLayout v, String t, String color, String letra) {
               Button b = new Button(this);
-              b.setText(texto);
-              b.setTextSize(20);
-              v.addView(b);
+              b.setText(t);
+              b.setTextSize(18);
+              b.setAllCaps(false);
+              b.setTextColor(Color.parseColor(letra));
+              b.setBackground(fondo(color));
+              b.setStateListAnimator(null);
+              b.setPadding(dp(12), dp(16), dp(12), dp(16));
+              agregar(v, b, 14);
               return b;
             }
 
@@ -149,7 +228,7 @@ jobs:
 
             void mostrarCarpeta() {
               String c = guardada();
-              carpeta.setText(c == null ? "Sin carpeta elegida" : "Se guarda en: " + Uri.parse(c).getLastPathSegment());
+              carpeta.setText(c == null ? "Elegir carpeta ›" : "Guardar en " + Uri.parse(c).getLastPathSegment() + " ›");
             }
 
             @Override protected void onActivityResult(int pedido, int res, Intent d) {
@@ -162,9 +241,13 @@ jobs:
 
             void decir(String t) { runOnUiThread(() -> estado.setText(t)); }
 
-            void ocupado(boolean si) {
+            void ocupado(boolean si, boolean sePuedeCancelar) {
               runOnUiThread(() -> {
-                for (View b : new View[]{audio, video, elegir, actualizar}) b.setEnabled(!si);
+                for (View b : new View[]{audio, video, carpeta, actualizar}) {
+                  b.setEnabled(!si);
+                  b.setAlpha(si ? 0.4f : 1f);
+                }
+                cancelar.setVisibility(sePuedeCancelar ? View.VISIBLE : View.GONE);
                 if (si) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
               });
@@ -176,7 +259,7 @@ jobs:
             }
 
             void actualizar() {
-              ocupado(true);
+              ocupado(true, false);
               decir("Actualizando...");
               new Thread(() -> {
                 try {
@@ -184,17 +267,20 @@ jobs:
                   YoutubeDL.getInstance().updateYoutubeDL(getApplicationContext(), YoutubeDL.UpdateChannel._STABLE);
                   decir("Motor actualizado");
                 } catch (Exception e) { decir("Error: " + e.getMessage()); }
-                ocupado(false);
+                ocupado(false, false);
               }).start();
             }
 
             void bajar(boolean soloAudio) {
               Matcher m = Pattern.compile("https?://\\S+").matcher(link.getText().toString());
-              if (!m.find()) { decir("Pegá un link primero"); return; }
-              if (guardada() == null) { decir("Primero elegí la carpeta"); return; }
+              if (!m.find()) { estado.setText("Pegá un link primero"); return; }
+              if (guardada() == null) { estado.setText("Primero elegí la carpeta"); return; }
               String url = m.group();
-              ocupado(true);
-              decir("Preparando... (la primera vez tarda)");
+              cancelado = false;
+              barra.setProgress(0);
+              barra.setVisibility(View.VISIBLE);
+              ocupado(true, true);
+              estado.setText("Preparando...");
               new Thread(() -> {
                 File temp = new File(getCacheDir(), "bajada" + System.currentTimeMillis());
                 try {
@@ -212,10 +298,16 @@ jobs:
                     r.addOption("-S", "res:720,vcodec:h264,acodec:m4a");
                     r.addOption("--merge-output-format", "mp4");
                   }
+                  if (cancelado) throw new IOException("Cancelado");
                   YoutubeDL.getInstance().execute(r, "bajada", (p, eta, linea) -> {
-                    if (p >= 0) decir("Bajando: " + Math.round(p) + "%");
+                    if (p >= 0 && !cancelado) {
+                      runOnUiThread(() -> barra.setProgress(Math.round(p)));
+                      decir(Math.round(p) + "%");
+                    }
                     return null;
                   });
+                  if (cancelado) throw new IOException("Cancelado");
+                  ocupado(true, false);
                   decir("Guardando...");
                   Uri arbol = Uri.parse(guardada());
                   Uri destino = DocumentsContract.buildDocumentUriUsingTree(arbol, DocumentsContract.getTreeDocumentId(arbol));
@@ -228,19 +320,18 @@ jobs:
                       Files.copy(f.toPath(), o);
                     }
                   }
-                  decir("¡LISTO!");
+                  decir("Listo ✓");
                 } catch (Exception e) {
-                  decir("Error: " + e.getMessage());
+                  decir(cancelado ? "Cancelado" : "Error: " + e.getMessage());
                 }
                 File[] sobras = temp.listFiles();
                 if (sobras != null) for (File f : sobras) f.delete();
                 temp.delete();
-                ocupado(false);
+                ocupado(false, false);
               }).start();
             }
           }
           FIN
-          sed -i 's/minSdk 24/minSdk 26/' app/build.gradle
       - name: Compilar
         run: gradle assembleDebug
       - name: Publicar APK
