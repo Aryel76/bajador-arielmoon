@@ -1,0 +1,89 @@
+name: Crear app Pro
+on:
+  push:
+    paths: ['.github/workflows/pro.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Armar la app
+        run: |
+          cat > /tmp/armar.py <<'FIN'
+          import subprocess, yaml
+          w = yaml.safe_load(open('.github/workflows/crear-app.yml'))
+          pasos = w['jobs']['apk']['steps']
+          base = next(p['run'] for p in pasos if p.get('name') == 'Escribir la app')
+          subprocess.run(['bash', '-e', '-c', base], check=True)
+
+          def cambiar(archivo, buscar, nuevo):
+              t = open(archivo).read()
+              assert buscar in t, buscar
+              open(archivo, 'w').write(t.replace(buscar, nuevo, 1))
+
+          j = 'app/src/main/java/com/arielmoon/bajador/MainActivity.java'
+          cambiar(j, 'ScrollView s = new ScrollView(this);', '''
+          for (String[] red : new String[][]{{"X", "https://x.com/i/flow/login"}, {"Instagram", "https://www.instagram.com/accounts/login/"}}) {
+            TextView t = texto(v, "Iniciar sesión en " + red[0], 14, "#A78BFA");
+            t.setPadding(0, dp(10), 0, dp(10));
+            t.setOnClickListener(a -> entrar(red[1]));
+          }
+          ScrollView s = new ScrollView(this);''')
+          cambiar(j, 'int dp(int n)', '''void entrar(String url) {
+            android.app.Dialog d = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar);
+            LinearLayout c = new LinearLayout(this);
+            c.setOrientation(LinearLayout.VERTICAL);
+            Button ok = new Button(this);
+            ok.setText("Listo, volver");
+            ok.setOnClickListener(a -> d.dismiss());
+            c.addView(ok);
+            android.webkit.WebView w = new android.webkit.WebView(this);
+            w.getSettings().setJavaScriptEnabled(true);
+            w.getSettings().setDomStorageEnabled(true);
+            w.setWebViewClient(new android.webkit.WebViewClient());
+            w.loadUrl(url);
+            c.addView(w, new LinearLayout.LayoutParams(-1, 0, 1));
+            d.setContentView(c);
+            d.setOnDismissListener(a -> android.webkit.CookieManager.getInstance().flush());
+            d.show();
+          }
+
+          File cookies() throws IOException {
+            StringBuilder t = new StringBuilder("# Netscape HTTP Cookie File\\n");
+            for (String sitio : new String[]{"x.com", "instagram.com"}) {
+              String todas = android.webkit.CookieManager.getInstance().getCookie("https://www." + sitio);
+              if (todas == null) continue;
+              for (String una : todas.split("; ")) {
+                String[] p = una.split("=", 2);
+                if (p.length == 2) t.append("." + sitio + "\\tTRUE\\t/\\tTRUE\\t2147483647\\t" + p[0] + "\\t" + p[1] + "\\n");
+              }
+            }
+            File f = new File(getFilesDir(), "cookies.txt");
+            Files.write(f.toPath(), t.toString().getBytes("UTF-8"));
+            return f;
+          }
+
+          int dp(int n)''')
+          cambiar(j, 'if (cancelado) throw new IOException("Cancelado");', '''r.addOption("--cookies", cookies().getAbsolutePath());
+          if (cancelado) throw new IOException("Cancelado");''')
+          cambiar('app/src/main/AndroidManifest.xml', '<application ', '<application android:allowBackup="false" ')
+          FIN
+          python3 /tmp/armar.py
+      - name: Compilar
+        run: gradle assembleDebug
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk BajadorPro.apk
+          gh release create "pro-${{ github.run_number }}" BajadorPro.apk --title "Bajador Pro" --notes "Con inicio de sesion"
